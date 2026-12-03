@@ -1,32 +1,45 @@
 import { createClient as createSupabaseAdminClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { getActiveSession } from "@/lib/auth/session";
+import { applyApiNoStoreHeaders, sanitizeText, verifySameOrigin } from "@/lib/security";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export async function POST(request: Request) {
+  if (!verifySameOrigin(request)) {
+    return applyApiNoStoreHeaders(
+      NextResponse.json({ error: "Cross-origin requests are not permitted." }, { status: 403 })
+    );
+  }
+
   const session = await getActiveSession();
   if (!session || session.profile.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+    return applyApiNoStoreHeaders(
+      NextResponse.json({ error: "Admin access required." }, { status: 403 })
+    );
   }
 
   try {
     const body = (await request.json()) as {
-      businessId?: string;
-      email?: string;
-      name?: string;
-      password?: string;
+      businessId?: unknown;
+      email?: unknown;
+      name?: unknown;
+      password?: unknown;
     };
 
-    const businessId = body.businessId?.trim();
-    const email = body.email?.trim().toLowerCase();
-    const name = body.name?.trim();
-    const password = body.password;
+    const businessId = sanitizeText(body.businessId, 64);
+    const email = sanitizeText(body.email, 254).toLowerCase();
+    const name = sanitizeText(body.name, 80);
+    const password = typeof body.password === "string" ? body.password : "";
 
-    if (!businessId || !email) {
-      return NextResponse.json(
-        { error: "Business and client email are required." },
-        { status: 400 }
+    if (!businessId || !EMAIL_RE.test(email)) {
+      return applyApiNoStoreHeaders(
+        NextResponse.json(
+          { error: "Valid business ID and client email are required." },
+          { status: 400 }
+        )
       );
     }
 
@@ -44,27 +57,56 @@ export async function POST(request: Request) {
         .from("client_business")
         .upsert({ client_id: existingProfile.id, business_id: businessId });
       if (linkErr) {
-        return NextResponse.json({ error: linkErr.message }, { status: 400 });
+        return applyApiNoStoreHeaders(
+          NextResponse.json({ error: linkErr.message }, { status: 400 })
+        );
       }
-      return NextResponse.json({ ok: true, linkedExisting: true, email: existingProfile.email });
-    }
-
-    // Creating a brand-new Auth user requires SUPABASE_SERVICE_ROLE_KEY
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-    if (!serviceRoleKey) {
-      return NextResponse.json(
-        {
-          error:
-            "SUPABASE_SERVICE_ROLE_KEY is required on the server to create brand-new Auth users. Add it to env vars or assign an existing client email.",
-        },
-        { status: 400 }
+      return applyApiNoStoreHeaders(
+        NextResponse.json({ ok: true, linkedExisting: true, email: existingProfile.email })
       );
     }
 
-    if (!password || password.length < 6) {
-      return NextResponse.json(
-        { error: "Password must be at least 6 characters for a new client account." },
-        { status: 400 }
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+
+    // If no password supplied (or no service-role key), create a pending invite so client auto-links on signup / Google OAuth
+    if (!password || !serviceRoleKey) {
+      if (password && !serviceRoleKey) {
+        return applyApiNoStoreHeaders(
+          NextResponse.json(
+            {
+              error:
+                "To pre-assign a password before signup, set SUPABASE_SERVICE_ROLE_KEY — or leave Password empty to send a pending invite (auto-links when the client signs up with email or Google).",
+            },
+            { status: 400 }
+          )
+        );
+      }
+
+      const { error: inviteErr } = await supabase.from("client_invites").upsert(
+        {
+          email,
+          business_id: businessId,
+          consumed_at: null,
+        },
+        { onConflict: "email,business_id" }
+      );
+      if (inviteErr) {
+        return applyApiNoStoreHeaders(
+          NextResponse.json({ error: inviteErr.message }, { status: 400 })
+        );
+      }
+
+      return applyApiNoStoreHeaders(
+        NextResponse.json({ ok: true, invited: true, email }, { status: 201 })
+      );
+    }
+
+    if (password.length < 8) {
+      return applyApiNoStoreHeaders(
+        NextResponse.json(
+          { error: "Password must be at least 8 characters for a new client account." },
+          { status: 400 }
+        )
       );
     }
 
@@ -81,32 +123,41 @@ export async function POST(request: Request) {
     });
 
     if (createErr || !created.user) {
-      return NextResponse.json(
-        { error: createErr?.message || "Failed to create Auth user." },
-        { status: 400 }
+      return applyApiNoStoreHeaders(
+        NextResponse.json(
+          { error: createErr?.message || "Failed to create Auth user." },
+          { status: 400 }
+        )
       );
     }
 
-    const { error: profErr } = await supabase.from("profiles").insert({
-      id: created.user.id,
-      role: "client",
-      name: name || email.split("@")[0],
-      email,
-    });
+    const { error: profErr } = await supabase.from("profiles").upsert(
+      {
+        id: created.user.id,
+        role: "client",
+        name: name || email.split("@")[0],
+        email,
+      },
+      { onConflict: "id" }
+    );
     if (profErr) {
-      return NextResponse.json({ error: profErr.message }, { status: 400 });
+      return applyApiNoStoreHeaders(NextResponse.json({ error: profErr.message }, { status: 400 }));
     }
 
-    const { error: linkErr } = await supabase.from("client_business").insert({
+    const { error: linkErr } = await supabase.from("client_business").upsert({
       client_id: created.user.id,
       business_id: businessId,
     });
     if (linkErr) {
-      return NextResponse.json({ error: linkErr.message }, { status: 400 });
+      return applyApiNoStoreHeaders(NextResponse.json({ error: linkErr.message }, { status: 400 }));
     }
 
-    return NextResponse.json({ ok: true, createdUser: true, email }, { status: 201 });
+    return applyApiNoStoreHeaders(
+      NextResponse.json({ ok: true, createdUser: true, email }, { status: 201 })
+    );
   } catch {
-    return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    return applyApiNoStoreHeaders(
+      NextResponse.json({ error: "Invalid request payload." }, { status: 400 })
+    );
   }
 }

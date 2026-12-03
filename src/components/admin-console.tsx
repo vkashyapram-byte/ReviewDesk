@@ -13,6 +13,7 @@ import {
   Printer,
   QrCode,
   Search,
+  Trash2,
   UserPlus,
   X,
 } from "lucide-react";
@@ -287,6 +288,7 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
         ok?: boolean;
         linkedExisting?: boolean;
         createdUser?: boolean;
+        invited?: boolean;
         email?: string;
         error?: string;
       };
@@ -299,13 +301,31 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
       setClientMessage(
         data.createdUser
           ? `Created client account ${data.email} and assigned to ${clientModalBiz.name}.`
-          : `Assigned ${data.email} to ${clientModalBiz.name}.`
+          : data.invited
+            ? `Saved pending invite for ${data.email}. They will auto-link to ${clientModalBiz.name} upon Email or Google sign-up.`
+            : `Assigned ${data.email} to ${clientModalBiz.name}.`
       );
       setClientPassword("");
     } catch {
       setClientError("Network error while assigning client.");
     } finally {
       setClientSaving(false);
+    }
+  }
+
+  async function removeBusiness(business: Business) {
+    if (
+      !window.confirm(
+        `Delete "${business.name}" and all its links, ratings, scans, and feedback? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/admin/businesses/${business.id}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      await refreshBusinesses();
     }
   }
 
@@ -382,6 +402,14 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {overviews.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-6 py-10 text-center text-sm text-slate-500">
+                    No businesses created yet. Click &ldquo;+ Add Business&rdquo; above to set up
+                    your first venue, Google link, and QR code.
+                  </td>
+                </tr>
+              ) : null}
               {overviews.map((row) => {
                 const { business, primaryTag } = row;
                 const googleConnected = Boolean(business.reviewUrl || business.placeId);
@@ -543,6 +571,14 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
                           className="inline-flex items-center rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
                         >
                           <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeBusiness(business)}
+                          title="Delete business"
+                          className="inline-flex items-center rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </td>
@@ -997,14 +1033,14 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  Initial Password (required if creating a brand-new user)
+                  Initial Password (optional — leave blank to invite for Client Sign Up / Google)
                 </label>
                 <input
                   type="password"
-                  minLength={6}
+                  minLength={8}
                   value={clientPassword}
                   onChange={(e) => setClientPassword(e.target.value)}
-                  placeholder="Min 6 characters"
+                  placeholder="Leave blank to invite, or min 8 chars"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>

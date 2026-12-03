@@ -6,21 +6,15 @@ import {
   userCanAccessBusiness,
 } from "@/lib/db/repository";
 import type { StatsRange } from "@/lib/db/types";
+import { applyApiNoStoreHeaders, escapeCsvCell } from "@/lib/security";
 import { createClient } from "@/lib/supabase/server";
-
-function escapeCsv(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) return "";
-  const str = String(value);
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
 
 export async function GET(request: Request) {
   const session = await getActiveSession();
   if (!session) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    return applyApiNoStoreHeaders(
+      NextResponse.json({ error: "Authentication required." }, { status: 401 })
+    );
   }
 
   const { searchParams } = new URL(request.url);
@@ -32,12 +26,14 @@ export async function GET(request: Request) {
   const targetId = searchParams.get("businessId") || accessible[0]?.id;
 
   if (!targetId || !(await userCanAccessBusiness(supabase, targetId))) {
-    return NextResponse.json({ error: "Forbidden." }, { status: 403 });
+    return applyApiNoStoreHeaders(NextResponse.json({ error: "Forbidden." }, { status: 403 }));
   }
 
   const stats = await getDashboardStats(supabase, targetId, range);
   if (!stats) {
-    return NextResponse.json({ error: "Business not found." }, { status: 404 });
+    return applyApiNoStoreHeaders(
+      NextResponse.json({ error: "Business not found." }, { status: 404 })
+    );
   }
 
   const header = [
@@ -53,19 +49,23 @@ export async function GET(request: Request) {
 
   const rows = stats.ratingsFeed.map((item) =>
     [
-      escapeCsv(item.ts),
-      escapeCsv(stats.business.name),
-      escapeCsv(item.stars),
-      escapeCsv(item.routedTo),
-      escapeCsv(item.feedbackMessage),
-      escapeCsv(item.contactName),
-      escapeCsv(item.contactInfo),
-      escapeCsv(item.feedbackStatus),
+      escapeCsvCell(item.ts),
+      escapeCsvCell(stats.business.name),
+      escapeCsvCell(item.stars),
+      escapeCsvCell(item.routedTo),
+      escapeCsvCell(item.feedbackMessage),
+      escapeCsvCell(item.contactName),
+      escapeCsvCell(item.contactInfo),
+      escapeCsvCell(item.feedbackStatus),
     ].join(",")
   );
 
   const csv = [header, ...rows].join("\n");
-  const slug = stats.business.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const slug =
+    stats.business.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "business";
 
   return new NextResponse(csv, {
     status: 200,
@@ -73,6 +73,7 @@ export async function GET(request: Request) {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="reviewdesk-${slug}-${range}.csv"`,
       "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

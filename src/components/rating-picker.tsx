@@ -54,7 +54,11 @@ export function RatingPicker({ code, scanId, brandColor }: RatingPickerProps) {
       }
 
       if (data.isExternal) {
-        window.location.assign(data.nextUrl);
+        if (data.nextUrl.startsWith("https://")) {
+          window.location.assign(data.nextUrl);
+        } else {
+          router.push(`/r/${code}/thanks`);
+        }
       } else {
         router.push(data.nextUrl);
       }

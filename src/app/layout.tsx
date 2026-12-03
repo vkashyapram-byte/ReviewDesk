@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ReviewDesk — QR & NFC Review Routing Demo",
+  title: "ReviewDesk — QR & NFC Review Routing",
   description:
-    "Local ReviewDesk demo: 5-star diner routing (1–2★ internal feedback, 3–5★ Google demo) with Admin and Client dashboards.",
+    "Collect Google reviews in two taps from a shared QR code & NFC link with private feedback capture and role-isolated dashboards.",
 };
 
 export default function RootLayout({

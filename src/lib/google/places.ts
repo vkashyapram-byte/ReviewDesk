@@ -68,6 +68,7 @@ export function parseAndNormalizeGoogleReviewInput(rawInput: string | null | und
       error: "Google review URL must use HTTPS.",
     };
   }
+  parsed.protocol = "https:";
 
   const host = parsed.hostname.toLowerCase();
   const allowedHosts = [

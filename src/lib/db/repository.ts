@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { sanitizeHexColor, sanitizeHttpsUrl, sanitizeText } from "@/lib/security";
 import { createAnonClient } from "@/lib/supabase/server";
 import type {
   AdminBusinessOverview,
@@ -76,7 +77,7 @@ function mapBusiness(row: DbBusinessRow): Business {
     reviewUrl: row.review_url,
     useExternalReviewUrl: Boolean(row.use_external_review_url),
     logoUrl: row.logo_url,
-    brandColor: row.brand_color,
+    brandColor: sanitizeHexColor(row.brand_color),
     lowRatingThreshold: row.low_rating_threshold,
     mode: row.mode,
     feedbackEmail: row.feedback_email,
@@ -294,16 +295,16 @@ export async function createBusiness(
   const { data, error } = await supabase
     .from("businesses")
     .insert({
-      name: input.name.trim(),
+      name: sanitizeText(input.name, 120),
       place_id: cleanedPlaceId,
       review_url: cleanedUrl,
       use_external_review_url:
         input.useExternalReviewUrl ?? Boolean(cleanedUrl || cleanedPlaceId),
       logo_url: null,
-      brand_color: input.brandColor?.trim() || "#0f172a",
+      brand_color: sanitizeHexColor(input.brandColor),
       low_rating_threshold: input.lowRatingThreshold ?? 2,
       mode: input.mode ?? "rate_first",
-      feedback_email: input.feedbackEmail?.trim() || null,
+      feedback_email: sanitizeText(input.feedbackEmail, 254) || null,
       status: "active",
     })
     .select("*")
@@ -363,9 +364,9 @@ export async function updateBusiness(
   const { data, error } = await supabase
     .from("businesses")
     .update({
-      name: patch.name !== undefined ? patch.name.trim() : existing.name,
+      name: patch.name !== undefined ? sanitizeText(patch.name, 120) : existing.name,
       brand_color:
-        patch.brandColor !== undefined ? patch.brandColor.trim() : existing.brandColor,
+        patch.brandColor !== undefined ? sanitizeHexColor(patch.brandColor) : existing.brandColor,
       low_rating_threshold:
         patch.lowRatingThreshold !== undefined
           ? patch.lowRatingThreshold
@@ -381,7 +382,7 @@ export async function updateBusiness(
           : existing.useExternalReviewUrl,
       feedback_email:
         patch.feedbackEmail !== undefined
-          ? patch.feedbackEmail?.trim() || null
+          ? sanitizeText(patch.feedbackEmail, 254) || null
           : existing.feedbackEmail,
       status: patch.status !== undefined ? patch.status : existing.status,
     })
@@ -391,6 +392,17 @@ export async function updateBusiness(
 
   if (error || !data) return null;
   return mapBusiness(data as DbBusinessRow);
+}
+
+export async function deleteBusiness(supabase: SupabaseClient, id: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("businesses")
+    .delete()
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+
+  return !error && Boolean(data);
 }
 
 export async function listTags(supabase: SupabaseClient, businessId?: string): Promise<Tag[]> {
@@ -413,7 +425,18 @@ export async function getTagWithBusinessByCode(code: string): Promise<TagWithBus
   const supabase = createAnonClient();
   const { data, error } = await supabase.rpc("get_public_tag", { p_code: code });
   if (error || !data) return null;
-  return data as TagWithBusiness;
+  const parsed = data as TagWithBusiness;
+  return {
+    tag: {
+      ...parsed.tag,
+      destinationOverride: sanitizeHttpsUrl(parsed.tag.destinationOverride),
+    },
+    business: {
+      ...parsed.business,
+      brandColor: sanitizeHexColor(parsed.business.brandColor),
+      reviewUrl: sanitizeHttpsUrl(parsed.business.reviewUrl),
+    },
+  };
 }
 
 export async function createTag(
@@ -435,9 +458,9 @@ export async function createTag(
     .insert({
       business_id: input.businessId,
       code,
-      label: input.label.trim(),
+      label: sanitizeText(input.label, 80),
       status: "active",
-      destination_override: input.destinationOverride?.trim() || null,
+      destination_override: sanitizeHttpsUrl(input.destinationOverride),
     })
     .select("*")
     .single();
@@ -458,11 +481,11 @@ export async function updateTag(
   const existing = await getTagById(supabase, id);
   if (!existing) return null;
 
-  const nextLabel = patch.label !== undefined ? patch.label.trim() : existing.label;
+  const nextLabel = patch.label !== undefined ? sanitizeText(patch.label, 80) : existing.label;
   const nextStatus = patch.status !== undefined ? patch.status : existing.status;
   const nextDestination =
     patch.destinationOverride !== undefined
-      ? patch.destinationOverride?.trim() || null
+      ? sanitizeHttpsUrl(patch.destinationOverride)
       : existing.destinationOverride;
 
   const { data, error } = await supabase
@@ -526,11 +549,13 @@ export function resolveGoogleDestination(
   url: string;
   isExternal: boolean;
 } {
-  if (tag.destinationOverride) {
-    return { url: tag.destinationOverride, isExternal: true };
+  const safeOverride = sanitizeHttpsUrl(tag.destinationOverride);
+  if (safeOverride) {
+    return { url: safeOverride, isExternal: true };
   }
-  if (business.reviewUrl) {
-    return { url: business.reviewUrl, isExternal: true };
+  const safeReviewUrl = sanitizeHttpsUrl(business.reviewUrl);
+  if (safeReviewUrl) {
+    return { url: safeReviewUrl, isExternal: true };
   }
   if (business.placeId) {
     return {

@@ -1,4 +1,5 @@
 import QRCode from "qrcode";
+import { sanitizeHexColor } from "@/lib/security";
 
 export interface QrOptions {
   size?: number;
@@ -6,15 +7,13 @@ export interface QrOptions {
   bg?: string;
 }
 
-const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-
 export function normalizeQrOptions(options?: QrOptions) {
   const size =
     options?.size && Number.isFinite(options.size)
       ? Math.min(2048, Math.max(128, Math.round(options.size)))
       : 512;
-  const fg = options?.fg && HEX_COLOR_RE.test(options.fg) ? options.fg : "#0f172a";
-  const bg = options?.bg && HEX_COLOR_RE.test(options.bg) ? options.bg : "#ffffff";
+  const fg = sanitizeHexColor(options?.fg, "#0f172a");
+  const bg = sanitizeHexColor(options?.bg, "#ffffff");
   return { size, fg, bg };
 }
 

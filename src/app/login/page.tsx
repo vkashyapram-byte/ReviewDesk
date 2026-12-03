@@ -2,20 +2,23 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/login-form";
 import { getActiveSession } from "@/lib/auth/session";
+import { resolvePostAuthPath, sanitizeText } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string }>;
+  searchParams: Promise<{ next?: string; error?: string }>;
 }) {
   const session = await getActiveSession();
   const query = await searchParams;
 
   if (session) {
-    redirect(session.profile.role === "admin" ? "/admin" : "/dashboard");
+    redirect(resolvePostAuthPath(session.profile.role, query.next));
   }
+
+  const initialError = query.error ? sanitizeText(query.error, 200) : undefined;
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-12">
@@ -28,15 +31,15 @@ export default async function LoginPage({
             <span className="text-xl">ReviewDesk</span>
           </Link>
           <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900">
-            Sign in to ReviewDesk
+            ReviewDesk Portal
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Enter your Admin or Client credentials to continue.
+            Sign in with your Admin credentials, Client account, or Google.
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-          <LoginForm nextPath={query.next} />
+          <LoginForm nextPath={query.next} initialError={initialError} />
         </div>
 
         <p className="text-center text-xs text-slate-500">

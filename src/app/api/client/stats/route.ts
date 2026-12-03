@@ -6,6 +6,7 @@ import {
   userCanAccessBusiness,
 } from "@/lib/db/repository";
 import type { StatsRange } from "@/lib/db/types";
+import { applyApiNoStoreHeaders } from "@/lib/security";
 import { createClient } from "@/lib/supabase/server";
 
 function normalizeRange(value: string | null): StatsRange {
@@ -16,7 +17,9 @@ function normalizeRange(value: string | null): StatsRange {
 export async function GET(request: Request) {
   const session = await getActiveSession();
   if (!session) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    return applyApiNoStoreHeaders(
+      NextResponse.json({ error: "Authentication required." }, { status: 401 })
+    );
   }
 
   const { searchParams } = new URL(request.url);
@@ -28,16 +31,20 @@ export async function GET(request: Request) {
   const targetId = requestedId || accessible[0]?.id;
 
   if (!targetId) {
-    return NextResponse.json({ error: "No businesses assigned." }, { status: 404 });
+    return applyApiNoStoreHeaders(
+      NextResponse.json({ error: "No businesses assigned." }, { status: 404 })
+    );
   }
   if (!(await userCanAccessBusiness(supabase, targetId))) {
-    return NextResponse.json({ error: "Forbidden." }, { status: 403 });
+    return applyApiNoStoreHeaders(NextResponse.json({ error: "Forbidden." }, { status: 403 }));
   }
 
   const stats = await getDashboardStats(supabase, targetId, range);
   if (!stats) {
-    return NextResponse.json({ error: "Business not found." }, { status: 404 });
+    return applyApiNoStoreHeaders(
+      NextResponse.json({ error: "Business not found." }, { status: 404 })
+    );
   }
 
-  return NextResponse.json({ stats });
+  return applyApiNoStoreHeaders(NextResponse.json({ stats }));
 }
