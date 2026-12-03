@@ -1,13 +1,9 @@
-import { cookies } from "next/headers";
 import { getProfileById } from "@/lib/db/repository";
 import type { Profile } from "@/lib/db/types";
 import { createClient } from "@/lib/supabase/server";
 
-export const VIEW_AS_COOKIE_NAME = "reviewdesk_view_as";
-
 export interface ActiveSession {
   profile: Profile;
-  viewAsBusinessId: string | null;
 }
 
 export async function getActiveSession(): Promise<ActiveSession | null> {
@@ -19,14 +15,5 @@ export async function getActiveSession(): Promise<ActiveSession | null> {
   const profile = await getProfileById(supabase, userId);
   if (!profile) return null;
 
-  const cookieStore = await cookies();
-  const viewAs =
-    profile.role === "admin"
-      ? cookieStore.get(VIEW_AS_COOKIE_NAME)?.value || null
-      : null;
-
-  return {
-    profile,
-    viewAsBusinessId: viewAs,
-  };
+  return { profile };
 }

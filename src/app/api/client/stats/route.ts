@@ -21,7 +21,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const range = normalizeRange(searchParams.get("range"));
-  const requestedId = searchParams.get("businessId") || session.viewAsBusinessId;
+  const requestedId = searchParams.get("businessId");
 
   const supabase = await createClient();
   const accessible = await getBusinessesForUser(supabase);

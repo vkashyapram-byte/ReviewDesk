@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { getActiveSession } from "@/lib/auth/session";
 import { createBusiness, listAdminBusinessOverviews } from "@/lib/db/repository";
 import type { BusinessMode } from "@/lib/db/types";
+import {
+  buildGoogleReviewUrlFromPlaceId,
+  checkGoogleUrlReachable,
+  parseAndNormalizeGoogleReviewInput,
+} from "@/lib/google/places";
 import { createClient } from "@/lib/supabase/server";
 
 export async function GET() {
@@ -26,9 +31,10 @@ export async function POST(request: Request) {
       brandColor?: string;
       lowRatingThreshold?: number;
       mode?: BusinessMode;
-      reviewUrl?: string;
-      useExternalReviewUrl?: boolean;
-      feedbackEmail?: string;
+      placeId?: string | null;
+      reviewUrl?: string | null;
+      reviewInput?: string | null;
+      feedbackEmail?: string | null;
     };
 
     const name = body.name?.trim() ?? "";
@@ -48,18 +54,34 @@ export async function POST(request: Request) {
       );
     }
 
+    let placeId = body.placeId?.trim() || null;
+    let reviewUrl = body.reviewUrl?.trim() || null;
+
+    const rawInput = body.reviewInput !== undefined ? body.reviewInput : reviewUrl || placeId;
+    if (rawInput) {
+      const normalized = parseAndNormalizeGoogleReviewInput(rawInput);
+      if (normalized.error) {
+        return NextResponse.json({ error: normalized.error }, { status: 400 });
+      }
+      placeId = normalized.placeId ?? placeId;
+      reviewUrl = normalized.reviewUrl ?? (placeId ? buildGoogleReviewUrlFromPlaceId(placeId) : null);
+    }
+
+    const warning = reviewUrl ? await checkGoogleUrlReachable(reviewUrl) : null;
+
     const supabase = await createClient();
     const business = await createBusiness(supabase, {
       name,
       brandColor: body.brandColor,
       lowRatingThreshold: threshold,
       mode: body.mode === "direct" ? "direct" : "rate_first",
-      reviewUrl: body.reviewUrl,
-      useExternalReviewUrl: Boolean(body.useExternalReviewUrl),
+      placeId,
+      reviewUrl,
+      useExternalReviewUrl: Boolean(reviewUrl || placeId),
       feedbackEmail: body.feedbackEmail,
     });
 
-    return NextResponse.json({ business }, { status: 201 });
+    return NextResponse.json({ business, warning }, { status: 201 });
   } catch {
     return NextResponse.json({ error: "Failed to create business." }, { status: 400 });
   }

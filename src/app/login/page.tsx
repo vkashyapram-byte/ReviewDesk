@@ -1,11 +1,21 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/login-form";
-import { getDemoProfileSummaries } from "@/lib/db/repository";
+import { getActiveSession } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
 
-export default function LoginPage() {
-  const demoProfiles = getDemoProfileSummaries();
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string }>;
+}) {
+  const session = await getActiveSession();
+  const query = await searchParams;
+
+  if (session) {
+    redirect(session.profile.role === "admin" ? "/admin" : "/dashboard");
+  }
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-12">
@@ -21,17 +31,17 @@ export default function LoginPage() {
             Sign in to ReviewDesk
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Powered by Supabase Auth — pick a demo account below or sign in with credentials.
+            Enter your Admin or Client credentials to continue.
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-          <LoginForm demoProfiles={demoProfiles} />
+          <LoginForm nextPath={query.next} />
         </div>
 
         <p className="text-center text-xs text-slate-500">
           <Link href="/" className="underline underline-offset-4 hover:text-slate-900">
-            Back to Demo Home
+            Back to Home
           </Link>
         </p>
       </div>

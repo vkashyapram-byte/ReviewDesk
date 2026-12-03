@@ -29,7 +29,7 @@ export async function GET(request: Request) {
 
   const supabase = await createClient();
   const accessible = await getBusinessesForUser(supabase);
-  const targetId = searchParams.get("businessId") || session.viewAsBusinessId || accessible[0]?.id;
+  const targetId = searchParams.get("businessId") || accessible[0]?.id;
 
   if (!targetId || !(await userCanAccessBusiness(supabase, targetId))) {
     return NextResponse.json({ error: "Forbidden." }, { status: 403 });

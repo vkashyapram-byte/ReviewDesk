@@ -1,6 +1,4 @@
 import { NextResponse } from "next/server";
-import { resolveDemoCredentials } from "@/lib/auth/demo";
-import { VIEW_AS_COOKIE_NAME } from "@/lib/auth/session";
 import { getProfileById } from "@/lib/db/repository";
 import { createClient } from "@/lib/supabase/server";
 
@@ -9,17 +7,11 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       email?: string;
       password?: string;
-      demoProfileId?: string;
-      demoRole?: "admin" | "client";
+      next?: string;
     };
 
-    const demo = resolveDemoCredentials({
-      profileId: body.demoProfileId,
-      role: body.demoRole,
-    });
-
-    const email = demo?.email ?? body.email?.trim() ?? "";
-    const password = demo?.password ?? body.password ?? "";
+    const email = body.email?.trim() ?? "";
+    const password = body.password ?? "";
 
     if (!email || !password) {
       return NextResponse.json(
@@ -43,18 +35,27 @@ export async function POST(request: Request) {
 
     const profile = await getProfileById(supabase, data.user.id);
     if (!profile) {
+      await supabase.auth.signOut();
       return NextResponse.json(
-        { error: "Profile not found for this account." },
+        { error: "No ReviewDesk profile is configured for this account." },
         { status: 403 }
       );
     }
 
-    const response = NextResponse.json({
-      profile,
-      redirectTo: profile.role === "admin" ? "/admin" : "/dashboard",
-    });
-    response.cookies.delete(VIEW_AS_COOKIE_NAME);
-    return response;
+    const requestedNext =
+      body.next && body.next.startsWith("/") && !body.next.startsWith("//")
+        ? body.next
+        : null;
+
+    let redirectTo = profile.role === "admin" ? "/admin" : "/dashboard";
+    if (requestedNext) {
+      // Prevent redirecting a client into /admin after login
+      if (!(profile.role !== "admin" && requestedNext.startsWith("/admin"))) {
+        redirectTo = requestedNext;
+      }
+    }
+
+    return NextResponse.json({ profile, redirectTo });
   } catch {
     return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
   }

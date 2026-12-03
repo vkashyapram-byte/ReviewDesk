@@ -1,35 +1,30 @@
+import { redirect } from "next/navigation";
+import { AppHeader } from "@/components/app-header";
 import { ClientDashboard } from "@/components/client-dashboard";
-import { DevRoleBanner } from "@/components/dev-role-banner";
-import { RoleGateCard } from "@/components/role-gate-card";
 import { getActiveSession } from "@/lib/auth/session";
 import { getBusinessesForUser, getDashboardStats } from "@/lib/db/repository";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ businessId?: string }>;
+}) {
   const session = await getActiveSession();
-
   if (!session) {
-    return (
-      <div className="min-h-screen bg-slate-50">
-        <DevRoleBanner profile={null} />
-        <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-          <RoleGateCard
-            requiredRole="client"
-            title="Sign in to view Client Dashboard"
-            description="Sign in as Demo Client or Demo Admin to inspect scans, all 1–5★ ratings, and private feedback."
-          />
-        </main>
-      </div>
-    );
+    redirect("/login?next=/dashboard");
   }
 
+  const query = await searchParams;
   const supabase = await createClient();
   const businesses = await getBusinessesForUser(supabase);
+
+  const requestedBusinessId = query.businessId;
   const initialBusinessId =
-    session.viewAsBusinessId && businesses.some((b) => b.id === session.viewAsBusinessId)
-      ? session.viewAsBusinessId
+    requestedBusinessId && businesses.some((b) => b.id === requestedBusinessId)
+      ? requestedBusinessId
       : businesses[0]?.id;
 
   const initialStats = initialBusinessId
@@ -38,17 +33,14 @@ export default async function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <DevRoleBanner
-        profile={session.profile}
-        viewAsBusinessId={session.viewAsBusinessId}
-      />
+      <AppHeader profile={session.profile} />
 
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         {!initialStats ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
             <h1 className="text-lg font-semibold text-slate-900">No businesses assigned</h1>
             <p className="mt-1 text-sm text-slate-500">
-              Create a business in the Admin Console first to view its dashboard.
+              Contact an administrator to assign a business to your account.
             </p>
           </div>
         ) : (

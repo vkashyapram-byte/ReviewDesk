@@ -1,6 +1,5 @@
--- Seed data template for future Supabase integration.
--- After creating matching Auth users in Supabase Auth (with the UUIDs below),
--- running this seed populates demo profiles, businesses, tags, and sample activity.
+-- Seed businesses template for Supabase.
+-- Replace place_id / review_url with real Google Place IDs or review links from the Admin Console.
 
 insert into public.businesses (
   id,
@@ -18,9 +17,9 @@ values
   (
     '11111111-1111-4111-8111-111111111111',
     'Spice Garden Bistro',
-    'DEMO_PLACE_SPICE_GARDEN',
-    'https://search.google.com/local/writereview?placeid=DEMO_PLACE_SPICE_GARDEN',
-    false,
+    null,
+    null,
+    true,
     '#b45309',
     2,
     'rate_first',
@@ -30,9 +29,9 @@ values
   (
     '22222222-2222-4222-8222-222222222222',
     'Filter & Crumb Cafe',
-    'DEMO_PLACE_FILTER_CRUMB',
-    'https://search.google.com/local/writereview?placeid=DEMO_PLACE_FILTER_CRUMB',
-    false,
+    null,
+    null,
+    true,
     '#0f766e',
     2,
     'rate_first',

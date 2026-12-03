@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { CheckCircle2, MessageSquareHeart } from "lucide-react";
 import { useState } from "react";
 
@@ -71,20 +70,6 @@ export function FeedbackForm({
           Your private note has been shared directly with the manager at{" "}
           <span className="font-medium text-slate-900">{businessName}</span>.
         </p>
-        <div className="pt-3 flex flex-wrap justify-center gap-2 text-xs">
-          <Link
-            href={`/r/${code}`}
-            className="rounded-lg border border-slate-200 px-3 py-2 font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Scan Again
-          </Link>
-          <Link
-            href="/dashboard"
-            className="rounded-lg bg-slate-900 px-3 py-2 font-medium text-white hover:bg-slate-800"
-          >
-            View in Dashboard
-          </Link>
-        </div>
       </div>
     );
   }

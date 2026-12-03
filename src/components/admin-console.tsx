@@ -1,16 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   Check,
   Copy,
   Download,
   ExternalLink,
   Eye,
+  MapPin,
   Pencil,
   Plus,
+  Printer,
   QrCode,
+  Search,
+  UserPlus,
   X,
 } from "lucide-react";
 import { useState } from "react";
@@ -21,6 +24,7 @@ import type {
   Tag,
   TagStatus,
 } from "@/lib/db/types";
+import type { GooglePlaceMatch } from "@/lib/google/places";
 import { cn } from "@/lib/utils";
 
 interface AdminConsoleProps {
@@ -33,8 +37,8 @@ interface BusinessFormState {
   brandColor: string;
   lowRatingThreshold: number;
   mode: BusinessMode;
-  reviewUrl: string;
-  useExternalReviewUrl: boolean;
+  placeId: string;
+  reviewInput: string;
   feedbackEmail: string;
   status: "active" | "inactive";
 }
@@ -45,14 +49,13 @@ const EMPTY_FORM: BusinessFormState = {
   brandColor: "#0f172a",
   lowRatingThreshold: 2,
   mode: "rate_first",
-  reviewUrl: "",
-  useExternalReviewUrl: false,
+  placeId: "",
+  reviewInput: "",
   feedbackEmail: "",
   status: "active",
 };
 
 export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
-  const router = useRouter();
   const [overviews, setOverviews] = useState<AdminBusinessOverview[]>(initialOverviews);
 
   // Business modal state
@@ -60,13 +63,34 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
   const [bizForm, setBizForm] = useState<BusinessFormState>(EMPTY_FORM);
   const [bizSaving, setBizSaving] = useState(false);
   const [bizError, setBizError] = useState<string | null>(null);
+  const [bizNotice, setBizNotice] = useState<string | null>(null);
 
-  // Copy & QR Preview state
+  // Google Places search state inside business modal
+  const [placeQuery, setPlaceQuery] = useState("");
+  const [placeResults, setPlaceResults] = useState<GooglePlaceMatch[]>([]);
+  const [placeSearching, setPlaceSearching] = useState(false);
+  const [placeNote, setPlaceNote] = useState<string | null>(null);
+
+  // Client assignment modal state
+  const [clientModalBiz, setClientModalBiz] = useState<Business | null>(null);
+  const [clientEmail, setClientEmail] = useState("");
+  const [clientName, setClientName] = useState("");
+  const [clientPassword, setClientPassword] = useState("");
+  const [clientSaving, setClientSaving] = useState(false);
+  const [clientMessage, setClientMessage] = useState<string | null>(null);
+  const [clientError, setClientError] = useState<string | null>(null);
+
+  // QR Code Generator state
+  const [qrBusinessId, setQrBusinessId] = useState<string>(
+    initialOverviews[0]?.business.id ?? ""
+  );
+  const [qrFg, setQrFg] = useState<string>("#0f172a");
+  const [qrBg, setQrBg] = useState<string>("#ffffff");
+  const [qrSize, setQrSize] = useState<number>(1024);
+  const [qrCaption, setQrCaption] = useState<string>("Scan or tap to review us on Google");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [previewItem, setPreviewItem] = useState<{
-    businessName: string;
-    tag: Tag;
-  } | null>(null);
+
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
 
   const totals = overviews.reduce(
     (acc, o) => ({
@@ -87,6 +111,9 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
     }
   );
 
+  const selectedQrOverview =
+    overviews.find((o) => o.business.id === qrBusinessId) ?? overviews[0] ?? null;
+
   async function refreshBusinesses() {
     const res = await fetch("/api/admin/businesses");
     if (res.ok) {
@@ -98,6 +125,10 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
   function openCreateBusiness() {
     setBizForm(EMPTY_FORM);
     setBizError(null);
+    setBizNotice(null);
+    setPlaceQuery("");
+    setPlaceResults([]);
+    setPlaceNote(null);
     setShowBizForm(true);
   }
 
@@ -108,19 +139,61 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
       brandColor: biz.brandColor,
       lowRatingThreshold: biz.lowRatingThreshold,
       mode: biz.mode,
-      reviewUrl: biz.reviewUrl ?? "",
-      useExternalReviewUrl: biz.useExternalReviewUrl,
+      placeId: biz.placeId ?? "",
+      reviewInput: biz.reviewUrl ?? biz.placeId ?? "",
       feedbackEmail: biz.feedbackEmail ?? "",
       status: biz.status,
     });
     setBizError(null);
+    setBizNotice(null);
+    setPlaceQuery(biz.name);
+    setPlaceResults([]);
+    setPlaceNote(null);
     setShowBizForm(true);
+  }
+
+  async function searchPlaces() {
+    if (placeQuery.trim().length < 2) return;
+    setPlaceSearching(true);
+    setPlaceNote(null);
+    try {
+      const res = await fetch(
+        `/api/admin/places/search?q=${encodeURIComponent(placeQuery.trim())}`
+      );
+      const data = (await res.json()) as {
+        configured: boolean;
+        results: GooglePlaceMatch[];
+        error: string | null;
+      };
+      setPlaceResults(data.results ?? []);
+      if (data.error) {
+        setPlaceNote(data.error);
+      } else if ((data.results ?? []).length === 0) {
+        setPlaceNote("No matching Google Places found.");
+      }
+    } catch {
+      setPlaceNote("Failed to query Google Places.");
+    } finally {
+      setPlaceSearching(false);
+    }
+  }
+
+  function applyPlaceMatch(place: GooglePlaceMatch) {
+    setBizForm((prev) => ({
+      ...prev,
+      name: prev.name.trim() ? prev.name : place.name,
+      placeId: place.placeId,
+      reviewInput: place.reviewUrl,
+    }));
+    setPlaceResults([]);
+    setPlaceNote(`Selected ${place.name} (${place.placeId})`);
   }
 
   async function submitBusinessForm(e: React.FormEvent) {
     e.preventDefault();
     setBizSaving(true);
     setBizError(null);
+    setBizNotice(null);
 
     try {
       const isEdit = Boolean(bizForm.id);
@@ -137,14 +210,18 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
           brandColor: bizForm.brandColor,
           lowRatingThreshold: Number(bizForm.lowRatingThreshold),
           mode: bizForm.mode,
-          reviewUrl: bizForm.reviewUrl || null,
-          useExternalReviewUrl: bizForm.useExternalReviewUrl,
+          placeId: bizForm.placeId || null,
+          reviewInput: bizForm.reviewInput || null,
           feedbackEmail: bizForm.feedbackEmail || null,
           status: bizForm.status,
         }),
       });
 
-      const data = (await res.json()) as { business?: Business; error?: string };
+      const data = (await res.json()) as {
+        business?: Business;
+        warning?: string | null;
+        error?: string;
+      };
       if (!res.ok || !data.business) {
         setBizError(data.error ?? "Failed to save business.");
         setBizSaving(false);
@@ -152,6 +229,10 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
       }
 
       await refreshBusinesses();
+      setQrBusinessId(data.business.id);
+      if (data.warning) {
+        setBizNotice(data.warning);
+      }
       setShowBizForm(false);
     } catch {
       setBizError("Network error while saving business.");
@@ -178,23 +259,69 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
     setTimeout(() => setCopiedId((prev) => (prev === tag.id ? null : prev)), 1800);
   }
 
-  async function openClientDashboard(businessId: string) {
-    await fetch("/api/auth/switch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ viewAsBusinessId: businessId }),
-    });
-    router.push("/dashboard");
-    router.refresh();
+  function openQrGenerator(business: Business) {
+    setQrBusinessId(business.id);
+    setQrFg(business.brandColor || "#0f172a");
+    document.getElementById("qr-generator-studio")?.scrollIntoView({ behavior: "smooth" });
   }
+
+  async function submitClientAssign(e: React.FormEvent) {
+    e.preventDefault();
+    if (!clientModalBiz) return;
+    setClientSaving(true);
+    setClientError(null);
+    setClientMessage(null);
+
+    try {
+      const res = await fetch("/api/admin/clients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          businessId: clientModalBiz.id,
+          email: clientEmail,
+          name: clientName || undefined,
+          password: clientPassword || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        linkedExisting?: boolean;
+        createdUser?: boolean;
+        email?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setClientError(data.error ?? "Failed to assign client.");
+        setClientSaving(false);
+        return;
+      }
+      await refreshBusinesses();
+      setClientMessage(
+        data.createdUser
+          ? `Created client account ${data.email} and assigned to ${clientModalBiz.name}.`
+          : `Assigned ${data.email} to ${clientModalBiz.name}.`
+      );
+      setClientPassword("");
+    } catch {
+      setClientError("Network error while assigning client.");
+    } finally {
+      setClientSaving(false);
+    }
+  }
+
+  const qrQueryParams = new URLSearchParams({
+    size: String(qrSize),
+    fg: qrFg,
+    bg: qrBg,
+  });
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 print:hidden">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Admin Console</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Each business has one shared review link and QR code for both QR prints and NFC cards.
+            Manage businesses, Google review destinations, client access, and QR/NFC links.
           </p>
         </div>
         <button
@@ -207,8 +334,14 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
         </button>
       </div>
 
+      {bizNotice ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 print:hidden">
+          {bizNotice}
+        </div>
+      ) : null}
+
       {/* Summary Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 print:hidden">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="text-xs font-medium text-slate-500">Businesses</div>
           <div className="mt-2 text-2xl font-bold text-slate-900">{totals.businesses}</div>
@@ -220,39 +353,38 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
           <div className="mt-1 text-xs text-slate-500">{totals.ratings} ratings submitted</div>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Routed to Google (3–5★)</div>
+          <div className="text-xs font-medium text-slate-500">Routed to Google</div>
           <div className="mt-2 text-2xl font-bold text-emerald-700">{totals.googleRoutes}</div>
-          <div className="mt-1 text-xs text-slate-500">Shown in dashboard</div>
+          <div className="mt-1 text-xs text-slate-500">3–5★ positive flow</div>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Internal Feedback (1–2★)</div>
+          <div className="text-xs font-medium text-slate-500">Internal Feedback</div>
           <div className="mt-2 text-2xl font-bold text-amber-700">{totals.internalFeedback}</div>
           <div className="mt-1 text-xs text-slate-500">Private manager inbox</div>
         </div>
       </div>
 
-      {/* Businesses + Single QR/NFC Link Table */}
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+      {/* Businesses Table */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs print:hidden">
         <div className="border-b border-slate-100 px-6 py-4">
-          <h2 className="text-base font-semibold text-slate-900">Businesses & Review Links</h2>
+          <h2 className="text-base font-semibold text-slate-900">Businesses & Google Links</h2>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs font-medium text-slate-500">
               <tr>
                 <th className="px-6 py-3">Business</th>
+                <th className="px-4 py-3">Google Destination</th>
                 <th className="px-4 py-3">Shared Link (QR & NFC)</th>
                 <th className="px-4 py-3">Routing</th>
-                <th className="px-4 py-3">Scans</th>
-                <th className="px-4 py-3">3–5★ Google</th>
-                <th className="px-4 py-3">1–2★ Internal</th>
-                <th className="px-4 py-3">Avg ★</th>
-                <th className="px-6 py-3 text-right">QR & Actions</th>
+                <th className="px-4 py-3">Scans / ★</th>
+                <th className="px-6 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {overviews.map((row) => {
                 const { business, primaryTag } = row;
+                const googleConnected = Boolean(business.reviewUrl || business.placeId);
                 return (
                   <tr key={business.id} className="transition hover:bg-slate-50/70">
                     <td className="px-6 py-4">
@@ -264,7 +396,7 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
                         <div>
                           <div className="font-medium text-slate-900">{business.name}</div>
                           <div className="text-xs text-slate-500">
-                            {row.ownerEmail ?? "Local client"} ·{" "}
+                            {row.ownerEmail ?? "No client assigned"} ·{" "}
                             <span
                               className={
                                 business.status === "active"
@@ -277,6 +409,30 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
                           </div>
                         </div>
                       </div>
+                    </td>
+
+                    <td className="px-4 py-4 text-xs">
+                      {googleConnected ? (
+                        <div className="space-y-0.5">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                            <MapPin className="h-3 w-3" />
+                            Connected
+                          </span>
+                          {business.placeId ? (
+                            <div className="max-w-[160px] truncate font-mono text-[11px] text-slate-500">
+                              {business.placeId}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openEditBusiness(business)}
+                          className="rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
+                        >
+                          Connect Google
+                        </button>
+                      )}
                     </td>
 
                     <td className="px-4 py-4">
@@ -307,7 +463,7 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
                             target="_blank"
                             className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
                           >
-                            Test <ExternalLink className="h-3 w-3" />
+                            Open <ExternalLink className="h-3 w-3" />
                           </Link>
                           <select
                             value={primaryTag.status}
@@ -337,56 +493,49 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
                       </div>
                       <div>≤ {business.lowRatingThreshold}★ internal</div>
                     </td>
-                    <td className="px-4 py-4 font-medium text-slate-900">{row.totalScans}</td>
-                    <td className="px-4 py-4 font-medium text-emerald-700">{row.googleRoutes}</td>
-                    <td className="px-4 py-4 font-medium text-amber-700">
-                      {row.internalFeedbackCount}
-                      {row.unreadFeedbackCount > 0 ? (
-                        <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                          {row.unreadFeedbackCount} new
-                        </span>
-                      ) : null}
+
+                    <td className="px-4 py-4 text-xs text-slate-700">
+                      <div className="font-semibold text-slate-900">{row.totalScans} scans</div>
+                      <div>
+                        {row.averageRating !== null ? `${row.averageRating.toFixed(1)} avg` : "—"} ·{" "}
+                        <span className="text-emerald-700">{row.googleRoutes}G</span> /{" "}
+                        <span className="text-amber-700">{row.internalFeedbackCount}I</span>
+                      </div>
                     </td>
-                    <td className="px-4 py-4 text-slate-700">
-                      {row.averageRating !== null ? row.averageRating.toFixed(1) : "—"}
-                    </td>
+
                     <td className="px-6 py-4">
                       <div className="flex items-center justify-end gap-1.5">
-                        {primaryTag ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPreviewItem({ businessName: business.name, tag: primaryTag })
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                            >
-                              <QrCode className="h-3.5 w-3.5" />
-                              QR
-                            </button>
-                            <a
-                              href={`/api/admin/tags/${primaryTag.id}/qr?fmt=png&download=1`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                            >
-                              PNG
-                            </a>
-                            <a
-                              href={`/api/admin/tags/${primaryTag.id}/qr?fmt=svg&download=1`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                            >
-                              SVG
-                            </a>
-                          </>
-                        ) : null}
                         <button
                           type="button"
-                          onClick={() => openClientDashboard(business.id)}
-                          title="View Client Dashboard"
+                          onClick={() => openQrGenerator(business)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          <QrCode className="h-3.5 w-3.5" />
+                          QR
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClientModalBiz(business);
+                            setClientEmail(row.ownerEmail ?? "");
+                            setClientName("");
+                            setClientPassword("");
+                            setClientError(null);
+                            setClientMessage(null);
+                          }}
+                          title="Assign or create client login"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" />
+                          Client
+                        </button>
+                        <Link
+                          href={`/dashboard?businessId=${encodeURIComponent(business.id)}`}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
                         >
                           <Eye className="h-3.5 w-3.5" />
-                          Dashboard
-                        </button>
+                          Stats
+                        </Link>
                         <button
                           type="button"
                           onClick={() => openEditBusiness(business)}
@@ -405,10 +554,222 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
         </div>
       </section>
 
-      {/* Create/Edit Business Modal */}
+      {/* QR Code Generator Studio */}
+      {selectedQrOverview?.primaryTag ? (
+        <section
+          id="qr-generator-studio"
+          className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs print:border-0 print:shadow-none print:p-0"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 print:hidden">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">QR Code Generator</h2>
+              <p className="text-xs text-slate-500">
+                Customize, download (PNG / SVG), or print a table-tent card. Encodes the shared
+                QR/NFC URL with Level H error correction.
+              </p>
+            </div>
+            <select
+              value={selectedQrOverview.business.id}
+              aria-label="Select business for QR generator"
+              onChange={(e) => {
+                const biz = overviews.find((o) => o.business.id === e.target.value)?.business;
+                setQrBusinessId(e.target.value);
+                if (biz) setQrFg(biz.brandColor || "#0f172a");
+              }}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800"
+            >
+              {overviews.map((o) => (
+                <option key={o.business.id} value={o.business.id}>
+                  {o.business.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="mt-6 grid gap-8 lg:grid-cols-2">
+            {/* Controls */}
+            <div className="space-y-4 print:hidden">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Shared Target URL (QR & NFC)
+                </label>
+                <div className="mt-1 flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={`${origin}/r/${selectedQrOverview.primaryTag.code}`}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => copyTagUrl(selectedQrOverview.primaryTag!)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    {copiedId === selectedQrOverview.primaryTag.id ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">QR Color</label>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={qrFg}
+                      onChange={(e) => setQrFg(e.target.value)}
+                      className="h-9 w-11 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+                    />
+                    <input
+                      type="text"
+                      value={qrFg}
+                      onChange={(e) => setQrFg(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-xs"
+                    />
+                  </div>
+                  <div className="mt-1.5 flex gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQrFg(selectedQrOverview.business.brandColor || "#0f172a")
+                      }
+                      className="text-slate-600 underline hover:text-slate-900"
+                    >
+                      Brand color
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQrFg("#0f172a")}
+                      className="text-slate-600 underline hover:text-slate-900"
+                    >
+                      Classic dark
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Background Color
+                  </label>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={qrBg}
+                      onChange={(e) => setQrBg(e.target.value)}
+                      className="h-9 w-11 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+                    />
+                    <input
+                      type="text"
+                      value={qrBg}
+                      onChange={(e) => setQrBg(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">Export Size</label>
+                  <select
+                    value={qrSize}
+                    onChange={(e) => setQrSize(Number(e.target.value))}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value={512}>512 × 512 px</option>
+                    <option value={1024}>1024 × 1024 px (Print)</option>
+                    <option value={2048}>2048 × 2048 px (Poster)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">Card Caption</label>
+                  <input
+                    type="text"
+                    value={qrCaption}
+                    onChange={(e) => setQrCaption(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-2">
+                <a
+                  href={`/api/admin/tags/${selectedQrOverview.primaryTag.id}/qr?fmt=png&download=1&${qrQueryParams.toString()}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <Download className="h-4 w-4" />
+                  Download PNG
+                </a>
+                <a
+                  href={`/api/admin/tags/${selectedQrOverview.primaryTag.id}/qr?fmt=svg&download=1&${qrQueryParams.toString()}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Download className="h-4 w-4" />
+                  Download SVG
+                </a>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Printer className="h-4 w-4" />
+                  Print Card
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                Minimum recommended print size: 2.5 cm × 2.5 cm. Quiet zone (4 modules) and error
+                correction Level H are applied automatically.
+              </p>
+            </div>
+
+            {/* Print-ready Table Tent / Standee Card Preview */}
+            <div className="flex items-center justify-center rounded-2xl bg-slate-100 p-6 print:bg-white print:p-0">
+              <div className="w-full max-w-xs overflow-hidden rounded-3xl border border-slate-200 bg-white text-center shadow-sm print:shadow-none">
+                <div
+                  className="h-3 w-full"
+                  style={{ backgroundColor: selectedQrOverview.business.brandColor }}
+                />
+                <div className="space-y-4 px-6 py-7">
+                  <div>
+                    <div className="text-lg font-bold text-slate-900">
+                      {selectedQrOverview.business.name}
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-slate-500">{qrCaption}</div>
+                  </div>
+                  <div className="mx-auto flex w-fit justify-center rounded-2xl border border-slate-200 bg-white p-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`/api/admin/tags/${selectedQrOverview.primaryTag.id}/qr?fmt=svg&${qrQueryParams.toString()}`}
+                      alt={`QR code for ${selectedQrOverview.business.name}`}
+                      className="h-48 w-48"
+                    />
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-400">
+                    /r/{selectedQrOverview.primaryTag.code}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Create/Edit Business Modal with Google Places Integration */}
       {showBizForm ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 print:hidden">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-lg font-semibold text-slate-900">
                 {bizForm.id ? "Edit Business" : "Create Business"}
@@ -420,6 +781,46 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
               >
                 <X className="h-5 w-5" />
               </button>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+              <label className="block text-xs font-semibold text-slate-700">
+                Find on Google Business / Places
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={placeQuery}
+                  onChange={(e) => setPlaceQuery(e.target.value)}
+                  placeholder="Search restaurant name + city..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={placeSearching}
+                  onClick={searchPlaces}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  {placeSearching ? "Searching..." : "Search"}
+                </button>
+              </div>
+              {placeNote ? <p className="text-[11px] text-slate-600">{placeNote}</p> : null}
+              {placeResults.length > 0 ? (
+                <div className="max-h-40 divide-y divide-slate-200 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                  {placeResults.map((place) => (
+                    <button
+                      key={place.placeId}
+                      type="button"
+                      onClick={() => applyPlaceMatch(place)}
+                      className="w-full px-3 py-2 text-left text-xs hover:bg-slate-50"
+                    >
+                      <div className="font-semibold text-slate-900">{place.name}</div>
+                      <div className="text-slate-500">{place.address}</div>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
 
             <form onSubmit={submitBusinessForm} className="mt-4 space-y-4">
@@ -435,6 +836,24 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Google Place ID or Google Review Link
+                </label>
+                <input
+                  type="text"
+                  value={bizForm.reviewInput}
+                  onChange={(e) =>
+                    setBizForm({ ...bizForm, reviewInput: e.target.value, placeId: "" })
+                  }
+                  placeholder="ChIJ... or https://search.google.com/local/writereview?placeid=... or https://g.page/r/..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  3–5★ ratings will redirect straight to this Google review destination.
+                </p>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700">Flow Mode</label>
@@ -443,16 +862,16 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
                     onChange={(e) =>
                       setBizForm({ ...bizForm, mode: e.target.value as BusinessMode })
                     }
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="rate_first">Rate-First (5 stars)</option>
-                    <option value="direct">Direct Redirect</option>
+                    <option value="direct">Direct Google Redirect</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700">
-                    Internal Feedback Threshold (≤ stars)
+                    Internal Feedback Threshold
                   </label>
                   <select
                     value={bizForm.lowRatingThreshold}
@@ -462,7 +881,7 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
                         lowRatingThreshold: Number(e.target.value),
                       })
                     }
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value={1}>1★ internal · 2–5★ Google</option>
                     <option value={2}>1–2★ internal · 3–5★ Google</option>
@@ -508,30 +927,6 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700">
-                  Google Review URL (optional, for future live integration)
-                </label>
-                <input
-                  type="url"
-                  value={bizForm.reviewUrl}
-                  onChange={(e) => setBizForm({ ...bizForm, reviewUrl: e.target.value })}
-                  placeholder="https://search.google.com/local/writereview?placeid=..."
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
-                  <input
-                    type="checkbox"
-                    checked={bizForm.useExternalReviewUrl}
-                    onChange={(e) =>
-                      setBizForm({ ...bizForm, useExternalReviewUrl: e.target.checked })
-                    }
-                    className="rounded border-slate-300"
-                  />
-                  Redirect 3–5★ directly to external URL instead of built-in Google demo page
-                </label>
-              </div>
-
               {bizError ? (
                 <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
                   {bizError}
@@ -559,51 +954,89 @@ export function AdminConsole({ initialOverviews }: AdminConsoleProps) {
         </div>
       ) : null}
 
-      {/* QR Preview Modal */}
-      {previewItem ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-xl">
-            <div className="flex items-center justify-between pb-2">
+      {/* Assign / Create Client Modal */}
+      {clientModalBiz ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 print:hidden">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-semibold text-slate-900">
-                {previewItem.businessName}
+                Client Access — {clientModalBiz.name}
               </h3>
               <button
                 type="button"
-                onClick={() => setPreviewItem(null)}
+                onClick={() => setClientModalBiz(null)}
                 className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="my-4 flex justify-center rounded-xl border border-slate-200 bg-white p-4">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={`/api/admin/tags/${previewItem.tag.id}/qr?fmt=svg`}
-                alt={`QR code for ${previewItem.businessName}`}
-                className="h-56 w-56"
-              />
-            </div>
-            <p className="text-xs text-slate-500">
-              Level H error correction · Minimum recommended print size: 2.5 cm × 2.5 cm.
-              Encodes <code className="font-mono">/r/{previewItem.tag.code}</code> (same URL for
-              NFC).
-            </p>
-            <div className="mt-4 flex justify-center gap-2">
-              <a
-                href={`/api/admin/tags/${previewItem.tag.id}/qr?fmt=png&download=1`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download PNG
-              </a>
-              <a
-                href={`/api/admin/tags/${previewItem.tag.id}/qr?fmt=svg&download=1`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download SVG
-              </a>
-            </div>
+
+            <form onSubmit={submitClientAssign} className="mt-4 space-y-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Client Email</label>
+                <input
+                  type="email"
+                  required
+                  value={clientEmail}
+                  onChange={(e) => setClientEmail(e.target.value)}
+                  placeholder="owner@restaurant.com"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Name (for new accounts)
+                </label>
+                <input
+                  type="text"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  placeholder="Owner name"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Initial Password (required if creating a brand-new user)
+                </label>
+                <input
+                  type="password"
+                  minLength={6}
+                  value={clientPassword}
+                  onChange={(e) => setClientPassword(e.target.value)}
+                  placeholder="Min 6 characters"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              {clientError ? (
+                <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {clientError}
+                </div>
+              ) : null}
+              {clientMessage ? (
+                <div className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                  {clientMessage}
+                </div>
+              ) : null}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setClientModalBiz(null)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={clientSaving}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                >
+                  {clientSaving ? "Saving..." : "Assign Client"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       ) : null}

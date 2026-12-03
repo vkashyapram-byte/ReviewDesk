@@ -31,11 +31,14 @@ export async function GET(
   const { searchParams } = new URL(request.url);
   const fmt = searchParams.get("fmt") === "svg" ? "svg" : "png";
   const download = searchParams.get("download") === "1";
+  const size = Number(searchParams.get("size") || "512");
+  const fg = searchParams.get("fg") || undefined;
+  const bg = searchParams.get("bg") || undefined;
 
   const targetUrl = `${getBaseUrl(request)}/r/${tag.code}`;
 
   if (fmt === "svg") {
-    const svg = await generateQrSvg(targetUrl);
+    const svg = await generateQrSvg(targetUrl, { size, fg, bg });
     return new NextResponse(svg, {
       status: 200,
       headers: {
@@ -46,7 +49,7 @@ export async function GET(
     });
   }
 
-  const png = await generateQrPng(targetUrl);
+  const png = await generateQrPng(targetUrl, { size, fg, bg });
   return new NextResponse(new Uint8Array(png), {
     status: 200,
     headers: {

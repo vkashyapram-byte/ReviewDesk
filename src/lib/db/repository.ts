@@ -151,33 +151,6 @@ function parseUserAgent(ua: string | null): { device: string; os: string } {
   return { device, os };
 }
 
-export function getDemoProfileSummaries(): Profile[] {
-  const now = "2026-12-03T00:00:00.000Z";
-  return [
-    {
-      id: "00000000-0000-4000-8000-000000000001",
-      role: "admin",
-      name: "Kashyap Ram V",
-      email: "admin@reviewdesk.local",
-      createdAt: now,
-    },
-    {
-      id: "00000000-0000-4000-8000-000000000002",
-      role: "client",
-      name: "Ananya Rao",
-      email: "owner@spicegarden.demo",
-      createdAt: now,
-    },
-    {
-      id: "00000000-0000-4000-8000-000000000003",
-      role: "client",
-      name: "Rohan Mehta",
-      email: "hello@filtercrumb.demo",
-      createdAt: now,
-    },
-  ];
-}
-
 export async function getProfileById(
   supabase: SupabaseClient,
   id: string
@@ -309,20 +282,23 @@ export async function createBusiness(
     brandColor?: string;
     lowRatingThreshold?: number;
     mode?: BusinessMode;
+    placeId?: string | null;
     reviewUrl?: string | null;
     useExternalReviewUrl?: boolean;
     feedbackEmail?: string | null;
   }
 ): Promise<Business> {
   const cleanedUrl = input.reviewUrl?.trim() || null;
+  const cleanedPlaceId = input.placeId?.trim() || null;
 
   const { data, error } = await supabase
     .from("businesses")
     .insert({
       name: input.name.trim(),
-      place_id: null,
+      place_id: cleanedPlaceId,
       review_url: cleanedUrl,
-      use_external_review_url: Boolean(input.useExternalReviewUrl),
+      use_external_review_url:
+        input.useExternalReviewUrl ?? Boolean(cleanedUrl || cleanedPlaceId),
       logo_url: null,
       brand_color: input.brandColor?.trim() || "#0f172a",
       low_rating_threshold: input.lowRatingThreshold ?? 2,
@@ -363,19 +339,6 @@ export async function createBusiness(
     code,
   });
 
-  // Link the primary demo client if present so Client demo mode can view new businesses too
-  const { data: demoClient } = await supabase
-    .from("profiles")
-    .select("id")
-    .eq("email", "owner@spicegarden.demo")
-    .maybeSingle();
-
-  if (demoClient?.id) {
-    await supabase
-      .from("client_business")
-      .upsert({ client_id: demoClient.id, business_id: business.id });
-  }
-
   return business;
 }
 
@@ -387,6 +350,7 @@ export async function updateBusiness(
     brandColor: string;
     lowRatingThreshold: number;
     mode: BusinessMode;
+    placeId: string | null;
     reviewUrl: string | null;
     useExternalReviewUrl: boolean;
     feedbackEmail: string | null;
@@ -407,6 +371,8 @@ export async function updateBusiness(
           ? patch.lowRatingThreshold
           : existing.lowRatingThreshold,
       mode: patch.mode !== undefined ? patch.mode : existing.mode,
+      place_id:
+        patch.placeId !== undefined ? patch.placeId?.trim() || null : existing.placeId,
       review_url:
         patch.reviewUrl !== undefined ? patch.reviewUrl?.trim() || null : existing.reviewUrl,
       use_external_review_url:
@@ -563,10 +529,16 @@ export function resolveGoogleDestination(
   if (tag.destinationOverride) {
     return { url: tag.destinationOverride, isExternal: true };
   }
-  if (business.useExternalReviewUrl && business.reviewUrl) {
+  if (business.reviewUrl) {
     return { url: business.reviewUrl, isExternal: true };
   }
-  return { url: `/demo/google/${tag.code}`, isExternal: false };
+  if (business.placeId) {
+    return {
+      url: `https://search.google.com/local/writereview?placeid=${encodeURIComponent(business.placeId)}`,
+      isExternal: true,
+    };
+  }
+  return { url: `/r/${tag.code}/thanks`, isExternal: false };
 }
 
 export async function recordRating(input: {
