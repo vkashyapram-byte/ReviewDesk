@@ -3,16 +3,36 @@ import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/login-form";
 import { getActiveSession } from "@/lib/auth/session";
 import { resolvePostAuthPath, sanitizeText } from "@/lib/security";
+import { getSupabaseEnv } from "@/lib/supabase/config";
 
 export const dynamic = "force-dynamic";
+
+async function checkGoogleProviderEnabled(): Promise<boolean> {
+  try {
+    const { url, key } = getSupabaseEnv();
+    const res = await fetch(`${url}/auth/v1/settings`, {
+      headers: { apikey: key },
+      cache: "no-store",
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return true;
+    const data = (await res.json()) as { external?: { google?: boolean } };
+    return Boolean(data.external?.google);
+  } catch {
+    return true;
+  }
+}
 
 export default async function LoginPage({
   searchParams,
 }: {
   searchParams: Promise<{ next?: string; error?: string }>;
 }) {
-  const session = await getActiveSession();
-  const query = await searchParams;
+  const [session, query, googleEnabled] = await Promise.all([
+    getActiveSession(),
+    searchParams,
+    checkGoogleProviderEnabled(),
+  ]);
 
   if (session) {
     redirect(resolvePostAuthPath(session.profile.role, query.next));
@@ -39,7 +59,11 @@ export default async function LoginPage({
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-          <LoginForm nextPath={query.next} initialError={initialError} />
+          <LoginForm
+            nextPath={query.next}
+            initialError={initialError}
+            googleEnabled={googleEnabled}
+          />
         </div>
 
         <p className="text-center text-xs text-slate-500">

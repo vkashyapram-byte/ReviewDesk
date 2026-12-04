@@ -7,11 +7,12 @@ import { createClient } from "@/lib/supabase/client";
 interface LoginFormProps {
   nextPath?: string;
   initialError?: string;
+  googleEnabled?: boolean;
 }
 
 type AuthMode = "signin" | "signup";
 
-export function LoginForm({ nextPath, initialError }: LoginFormProps) {
+export function LoginForm({ nextPath, initialError, googleEnabled = true }: LoginFormProps) {
   const router = useRouter();
   const [mode, setMode] = useState<AuthMode>("signin");
   const [name, setName] = useState("");
@@ -92,6 +93,13 @@ export function LoginForm({ nextPath, initialError }: LoginFormProps) {
   }
 
   async function continueWithGoogle() {
+    if (!googleEnabled) {
+      setError(
+        "Google sign-in is not enabled in Supabase yet. Turn it on under Supabase Dashboard → Authentication → Providers → Google, or sign in with email & password below."
+      );
+      return;
+    }
+
     setGoogleLoading(true);
     setError(null);
     setNotice(null);
